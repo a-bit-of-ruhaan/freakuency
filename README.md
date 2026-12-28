@@ -38,9 +38,12 @@ SPOTIFY_REDIRECT_URI="http://localhost:4000/api/auth/spotify/callback"
 # Optional
 REDIS_URL="redis://localhost:6379"
 LICENSED_MEDIA_DIR="./media"
+MUSICBRAINZ_USER_AGENT="Freakuency/1.0 (contact@example.com)"
+ARCHIVE_USER_AGENT="Freakuency/1.0 (contact@example.com)"
+SESSION_COOKIE_NAME="freakuency_session"
 ```
 
-*Note: `TOKEN_ENCRYPTION_KEY` must be a 32-byte key encoded as 64 hexadecimal characters.*
+*Note: `TOKEN_ENCRYPTION_KEY` must be a 32-byte key encoded as 64 hexadecimal characters. User Agent strings are recommended for identification with external APIs.*
 
 #### Frontend (`frontend/.env.local`)
 ```env
