@@ -43,19 +43,19 @@ function isArchiveSearchResponse(value: unknown): value is ArchiveSearchResponse
   );
 }
 
-function normalizeText(value: string | string[] | undefined, fallback: string): string {
+export function normalizeText(value: string | string[] | undefined, fallback: string): string {
   const text = Array.isArray(value) ? value.join(", ") : value;
   return text?.trim().slice(0, 500) || fallback;
 }
 
-function normalizeGenres(...values: unknown[]): string[] {
+export function normalizeGenres(...values: unknown[]): string[] {
   return [...new Set(values.flatMap((value) => {
     const entries = typeof value === "string" ? [value] : Array.isArray(value) ? value : [];
     return entries.flatMap((entry) => typeof entry === "string" ? entry.split(/[;,]/) : []);
   }).map((genre) => genre.trim()).filter((genre) => genre.length > 1 && genre.length <= 40))].slice(0, 8);
 }
 
-function escapeArchiveQuery(value: string): string {
+export function escapeArchiveQuery(value: string): string {
   return value.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, "\\$1");
 }
 
@@ -142,7 +142,6 @@ async function getLicensedRecording(document: ArchiveSearchDocument) {
       genres,
     },
     update: {
-      audioLicenseUrl: licenseUrl,
       title,
       artist: creator,
       album,
@@ -150,101 +149,67 @@ async function getLicensedRecording(document: ArchiveSearchDocument) {
       durationMs: Number.isFinite(durationSeconds) ? Math.max(0, Math.round(durationSeconds * 1000)) : 0,
       genres,
     },
+    include: archiveTrackInclude,
   });
+
   return track;
 }
 
-async function searchLicensedTracks(query: string, rows: number): Promise<{ tracks: Array<Record<string, unknown>> }> {
-  const searchUrl = new URL(searchEndpoint);
-  const licenseQuery = allowedArchiveLicenses.map((license) => `licenseurl:"${license}"`).join(" OR ");
-  searchUrl.search = new URLSearchParams({
-    q: `mediatype:audio AND (${licenseQuery}) AND (${query})`,
-    rows: String(rows),
-    page: "1",
-    output: "json",
-    sort: "downloads desc",
-  }).toString();
-  for (const field of ["identifier", "title", "creator", "year"]) {
-    searchUrl.searchParams.append("fl[]", field);
-  }
-  const payload: unknown = await archiveJson<unknown>(searchUrl.toString());
-  if (!isArchiveSearchResponse(payload)) {
-    throw asyncRouteError("Internet Archive returned an invalid catalog response", 502);
+router.get("/search/archive", asyncHandler(async (request, response) => {
+  const query = request.query.q;
+  if (typeof query !== "string" || !query.trim()) {
+    throw asyncRouteError("Search query is required", 400);
   }
 
-  const candidates = payload.response.docs.slice(0, rows);
-  const recordings: Array<Awaited<ReturnType<typeof getLicensedRecording>>> = [];
-  for (let index = 0; index < candidates.length; index += 3) {
-    recordings.push(...await Promise.all(candidates.slice(index, index + 3).map(getLicensedRecording)));
-  }
-  const trackIds = recordings.flatMap((track) => track ? [track.id] : []);
-  const tracks: StoredArchiveTrack[] = trackIds.length
-    ? await prisma.track.findMany({ where: { id: { in: trackIds } }, include: archiveTrackInclude })
-    : [];
-  const tracksById = new Map(tracks.map((track) => [track.id, track]));
-  return {
-    tracks: recordings.flatMap((recording) => {
-      if (!recording) return [];
-      const track = tracksById.get(recording.id);
-      if (!track || !track.archiveIdentifier || !track.archiveFileName || !track.audioLicenseUrl) return [];
-      return [{
-        id: track.id,
-        spotifyId: track.spotifyId,
-        musicBrainzRecordingId: track.musicBrainzRecordingId,
-        archiveIdentifier: track.archiveIdentifier,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        imageUrl: track.imageUrl,
-        durationMs: track.durationMs,
-        genres: Array.isArray(track.genres) ? track.genres.filter((genre): genre is string => typeof genre === "string") : [],
-        playable: Boolean(track.mediaAsset?.licenseVerifiedAt) || isPlayableArchiveAudio(track),
-        audioLicenseUrl: track.audioLicenseUrl,
-      }];
-    }),
-  };
-}
-
-router.get("/discover", asyncHandler(async (_request, response) => {
-  if (discoveryCache && discoveryCache.expiresAt > Date.now()) {
-    response.json(discoveryCache.result);
-    return;
-  }
-
-  const cacheKey = "archive-audio-discover:v2";
-  const cached = await getCached(cacheKey);
-  if (cached) {
-    const result = JSON.parse(cached) as { tracks: Array<Record<string, unknown>> };
-    discoveryCache = { result, expiresAt: Date.now() + 3600_000 };
-    response.json(result);
-    return;
-  }
-
-  const styles = "(jazz OR ambient OR electronic OR classical OR folk OR blues OR soul OR hip-hop)";
-  const result = await searchLicensedTracks(`collection:opensource_audio AND genre:${styles}`, 30);
-  discoveryCache = { result, expiresAt: Date.now() + 3600_000 };
-  await setCached(cacheKey, JSON.stringify(result), 3600);
-  response.json(result);
-}));
-
-router.get("/audio-search", asyncHandler(async (request, response) => {
-  const query = typeof request.query.q === "string" ? request.query.q.trim() : "";
-  if (query.length < 2 || query.length > 100) {
-    throw asyncRouteError("Search query must be between 2 and 100 characters", 400);
-  }
-
-  const cacheKey = `archive-audio-search:${hashValue(query.toLocaleLowerCase())}`;
+  const escapedQuery = escapeArchiveQuery(query);
+  const cacheKey = `archive:search:${hashValue(escapedQuery)}`;
   const cached = await getCached(cacheKey);
   if (cached) {
     response.json(JSON.parse(cached));
     return;
   }
 
-  const result = await searchLicensedTracks(
-    `collection:opensource_audio AND (title:("${escapeArchiveQuery(query)}") OR creator:("${escapeArchiveQuery(query)}"))`,
-    12,
-  );
+  const url = `${searchEndpoint}?q=${encodeURIComponent(`(title:(${escapedQuery}) OR creator:(${escapedQuery})) AND mediatype:(audio)`)}&fl[]=identifier,title,creator,year&rows=20&output=json`;
+  const data = await archiveJson<unknown>(url);
+
+  if (!isArchiveSearchResponse(data)) {
+    throw asyncRouteError("Invalid response from Internet Archive", 502);
+  }
+
+  const tracks = (await Promise.all(data.response.docs.map((doc) => getLicensedRecording(doc))))
+    .filter((track): track is NonNullable<typeof track> => track !== null)
+    .map((track) => ({
+      ...track,
+      isPlayable: isPlayableArchiveAudio(track),
+    }));
+
+  const result = { tracks };
   await setCached(cacheKey, JSON.stringify(result), 3600);
+  response.json(result);
+}));
+
+router.get("/discovery/archive", asyncHandler(async (_request, response) => {
+  if (discoveryCache && discoveryCache.expiresAt > Date.now()) {
+    response.json(discoveryCache.result);
+    return;
+  }
+
+  const url = `${searchEndpoint}?q=mediatype:(audio) AND format:(mp3) AND (licenseurl:(*creativecommons.org*))&sort[]=-downloads&fl[]=identifier,title,creator,year&rows=24&output=json`;
+  const data = await archiveJson<unknown>(url);
+
+  if (!isArchiveSearchResponse(data)) {
+    throw asyncRouteError("Invalid response from Internet Archive", 502);
+  }
+
+  const tracks = (await Promise.all(data.response.docs.map((doc) => getLicensedRecording(doc))))
+    .filter((track): track is NonNullable<typeof track> => track !== null)
+    .map((track) => ({
+      ...track,
+      isPlayable: isPlayableArchiveAudio(track),
+    }));
+
+  const result = { tracks };
+  discoveryCache = { expiresAt: Date.now() + 1000 * 60 * 60, result };
   response.json(result);
 }));
 
