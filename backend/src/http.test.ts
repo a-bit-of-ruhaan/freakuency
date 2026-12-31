@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { Request, Response } from "express";
+import type { Request, Response, NextFunction } from "express";
 import { asyncHandler, asyncRouteError, clearCookie, readCookie, setCookie } from "./http.js";
 
 test("asyncRouteError creates an error with a status code", () => {
@@ -90,19 +90,36 @@ test("clearCookie sets cookie with Max-Age=0 to expire it", () => {
   assert.match(values[0], /Max-Age=0/);
 });
 
-test("asyncHandler wraps async functions and forwards errors to next", async () => {
-  let caught: unknown;
-  const next = (err: unknown) => { caught = err; };
-  const error = new Error("async failure");
-  
+test("asyncHandler executes the wrapped function and handles success", async () => {
+  let called = false;
+  const req = {} as Request;
+  const res = {} as Response;
+  const next = (() => {}) as NextFunction;
+
+  const handler = asyncHandler(async (r, s, n) => {
+    assert.strictEqual(r, req);
+    assert.strictEqual(s, res);
+    assert.strictEqual(n, next);
+    called = true;
+  });
+
+  await handler(req, res, next);
+  assert.strictEqual(called, true);
+});
+
+test("asyncHandler catches async errors and passes them to next()", async () => {
+  const error = new Error("Async failure");
+  let caughtError: unknown;
+  const req = {} as Request;
+  const res = {} as Response;
+  const next = ((err: unknown) => {
+    caughtError = err;
+  }) as NextFunction;
+
   const handler = asyncHandler(async () => {
     throw error;
   });
 
-  handler({} as Request, {} as Response, next);
-
-  // Wait for the promise rejection to be caught
-  await new Promise(resolve => setImmediate(resolve));
-  
-  assert.strictEqual(caught, error);
+  await handler(req, res, next);
+  assert.strictEqual(caughtError, error);
 });
