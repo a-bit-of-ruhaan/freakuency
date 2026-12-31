@@ -20,9 +20,10 @@ test("normalizeGenres parses and cleans genre lists", () => {
   const input2 = ["Electronic", "Ambient; IDM"];
   const input3 = "a";
   const input4 = "this genre name is way too long to be included in the list";
+  const input5 = ["Valid", 123, null, { not: "a string" }, "Also Valid"];
 
-  const result = normalizeGenres(input1, input2, input3, input4, "Rock");
-  assert.deepEqual(result, ["Rock", "Pop", "Jazz", "Electronic", "Ambient", "IDM"]);
+  const result = normalizeGenres(input1, input2, input3, input4, input5, "Rock");
+  assert.deepEqual(result, ["Rock", "Pop", "Jazz", "Electronic", "Ambient", "IDM", "Valid", "Also Valid"]);
 });
 
 test("normalizeGenres limits the number of results", () => {
@@ -34,7 +35,7 @@ test("normalizeGenres limits the number of results", () => {
 
 test("escapeArchiveQuery escapes special characters for IA search", () => {
   const input = "+ - & | ! ( ) { } [ ] ^ \" ~ * ? : \\ /";
-  const expected = "\\+ \\- \\& \\| \\! \\( \\) \\{ \\} \\[ \\] \\^ \\\" \\~ \\* \\? \\: \\\\ \\/";
+  const expected = "\\+ \\- \\& \\| \\! \\( \\) \\{ \\} \\[ \\] \\^ \\\" \\~ \\\* \\? \\: \\\\ \\/";
   assert.equal(escapeArchiveQuery(input), expected);
 
   assert.equal(escapeArchiveQuery("normal text"), "normal text");
