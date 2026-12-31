@@ -9,6 +9,11 @@ test("allows recognized Creative Commons and public-domain licenses only", () =>
   assert.equal(isAllowedArchiveLicense("https://creativecommons.org/licenses/by-nc/4.0/"), false);
   assert.equal(isAllowedArchiveLicense("https://example.org/license"), false);
   assert.equal(isAllowedArchiveLicense(undefined), false);
+
+  // Protocol and Hostname validation
+  assert.equal(isAllowedArchiveLicense("http://creativecommons.org/licenses/by/4.0/"), false);
+  assert.equal(isAllowedArchiveLicense("https://malicious-site.com/creativecommons.org/licenses/by/4.0/"), false);
+  assert.equal(isAllowedArchiveLicense("malformed-url"), false);
 });
 
 test("selects supported audio files and prefers broadly supported formats", () => {
@@ -29,6 +34,8 @@ test("limits proxied audio URLs to HTTPS Internet Archive hosts", () => {
   assert.equal(isSafeArchiveAudioUrl(archiveAudioUrl("public-item", "track name.mp3")), true);
   assert.equal(isSafeArchiveAudioUrl("http://archive.org/audio.mp3"), false);
   assert.equal(isSafeArchiveAudioUrl("https://archive.org.example.com/audio.mp3"), false);
+  assert.equal(isSafeArchiveAudioUrl("https://user:pass@archive.org/audio.mp3"), false);
+  assert.equal(isSafeArchiveAudioUrl("https://archive.org:8443/audio.mp3"), false);
 });
 
 test("only marks complete, allowlisted archive sources as playable", () => {
